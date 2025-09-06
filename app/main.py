@@ -9,7 +9,7 @@ def _get_token_len(pattern):
     """
     Calculates the length of the first logical token in a pattern string.
     This does not parse quantifiers, only the matchable unit.
-    e.g., '\d' is 2, '[abc]' is 5, 'a' is 1.
+    e.g., r'\d' is 2, '[abc]' is 5, 'a' is 1.
     """
     if not pattern:
         return 0
@@ -17,11 +17,9 @@ def _get_token_len(pattern):
         return 2
     elif pattern.startswith("[^"):
         end_index = pattern.find(']')
-        # If no closing bracket, treat '[' as a literal character (length 1)
         return end_index + 1 if end_index != -1 else 1
     elif pattern.startswith("["):
         end_index = pattern.find(']')
-        # If no closing bracket, treat '[' as a literal character (length 1)
         return end_index + 1 if end_index != -1 else 1
     else:  # Literal character
         return 1
@@ -44,11 +42,11 @@ def _match_one(pattern, text):
     elif token.startswith(r"\w"):
         return first_char in WORD_CHARS
     elif token.startswith("[^"):
-        if token_len == 1: return token[0] == first_char # Malformed, treat as literal
+        if token_len == 1: return token[0] == first_char
         negated_chars = token[2:-1]
         return first_char not in negated_chars
     elif token.startswith("["):
-        if token_len == 1: return token[0] == first_char # Malformed, treat as literal
+        if token_len == 1: return token[0] == first_char
         positive_chars = token[1:-1]
         return first_char in positive_chars
     else:  # Literal character
@@ -59,33 +57,33 @@ def _match_here(pattern, text):
     """
     Recursively tries to match the pattern at the very beginning of the text.
     """
-    # Base cases for recursion
     if not pattern:
         return True
     if pattern == '$':
         return not text
 
-    # Determine the first matchable token and check for a '+' quantifier
     p1_len = _get_token_len(pattern)
+    token = pattern[:p1_len]
+    
     is_plus_quantifier = len(pattern) > p1_len and pattern[p1_len] == '+'
+    is_optional_quantifier = len(pattern) > p1_len and pattern[p1_len] == '?'
 
-    if is_plus_quantifier:
-        # Logic for 'one or more' quantifier (+)
-        # A pattern "p1+rest" matches `text` if:
-        # 1. p1 matches the start of `text`.
-        # 2. AND then (`p1+rest` matches the rest of `text` OR `rest` matches the rest of `text`).
-        
-        if _match_one(pattern, text):
+    if is_optional_quantifier:
+        rest_of_pattern = pattern[p1_len + 1:]
+        if _match_one(token, text) and _match_here(rest_of_pattern, text[1:]):
+            return True
+        else:
+            return _match_here(rest_of_pattern, text)
+    
+    elif is_plus_quantifier:
+        if _match_one(token, text):
             rest_of_pattern = pattern[p1_len + 1:]
-            # This 'or' implements the greedy backtracking. It first tries to match `+`
-            # again, and only if that path fails does it try to match the `rest`.
             return _match_here(pattern, text[1:]) or _match_here(rest_of_pattern, text[1:])
         else:
-            # If p1 doesn't match even once, the `+` pattern fails.
             return False
-    else:
-        # Standard logic for a single token match (no quantifier)
-        if _match_one(pattern, text):
+            
+    else: # No quantifier
+        if _match_one(token, text):
             return _match_here(pattern[p1_len:], text[1:])
         else:
             return False
