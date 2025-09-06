@@ -15,6 +15,14 @@ def match_pattern(input_line, pattern):
             if char.isalnum() or char == '_':
                 return True
         return False
+    elif pattern.startswith('[^') and pattern.endswith(']') and len(pattern) > 3:
+        # Extract characters to be negated from between '[^' and ']'
+        negated_chars = pattern[2:-1]
+        for char in input_line:
+            # Match if the character is NOT in the negated set
+            if char not in negated_chars:
+                return True
+        return False
     elif pattern.startswith('[') and pattern.endswith(']') and len(pattern) > 2:
         # Extract the characters to match from between the brackets
         positive_chars = pattern[1:-1]
