@@ -1,4 +1,5 @@
 import sys
+import os
 
 # Define character sets explicitly
 DIGITS = "0123456789"
@@ -8,9 +9,6 @@ WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 def preprocess_pattern(pattern):
     """
     Scans the pattern to count capturing groups and map their start indices.
-    Returns:
-        - num_groups (int): The total number of capturing groups.
-        - group_map (dict): A map of {paren_start_index: group_number}.
     """
     group_map = {}
     group_counter = 1
@@ -55,7 +53,6 @@ def match_recursive(pattern, text, captures, group_map, pattern_offset=0):
     """
     The core stateful matching engine.
     Returns a set of tuples: {(remaining_text, captures_tuple)}.
-    An empty set indicates a match failure from this path.
     """
     if not pattern:
         return {(text, captures)}
@@ -63,16 +60,14 @@ def match_recursive(pattern, text, captures, group_map, pattern_offset=0):
     parts = split_alternation(pattern)
     if len(parts) > 1:
         all_suffixes = set()
-        for i, p in enumerate(parts):
-            # Recalculate offset for each part to be safe
-            part_offset = pattern.find(p, len(''.join(parts[:i])) + i)
-            all_suffixes.update(match_recursive(p, text, captures, group_map, pattern_offset + part_offset))
+        part_start = 0
+        for p in parts:
+            all_suffixes.update(match_recursive(p, text, captures, group_map, pattern_offset + part_start))
+            part_start += len(p) + 1 # +1 for the '|'
         return all_suffixes
 
     if pattern == '$':
         return {(text, captures)} if not text else set()
-
-    # --- Parse Sequence: (Token + Quantifier) followed by Rest ---
 
     token_start_index = pattern_offset
     if pattern.startswith('('):
@@ -171,16 +166,67 @@ def match_pattern(input_line, pattern):
 
 
 def main():
-    pattern = sys.argv[2]
-    input_line = sys.stdin.read()
+    args = sys.argv[1:]
 
-    if sys.argv[1] != "-E":
-        print("Expected first argument to be '-E'")
-        exit(1)
+    is_recursive = "-r" in args
+    if is_recursive:
+        args.remove("-r")
 
-    print(f"Logs: Running with pattern '{pattern}' on input '{input_line}'", file=sys.stderr)
+    try:
+        e_index = args.index("-E")
+        pattern = args[e_index + 1]
+        del args[e_index : e_index + 2]
+    except (ValueError, IndexError):
+        print("Usage: -E <pattern> is required", file=sys.stderr)
+        exit(2)
 
-    if match_pattern(input_line, pattern):
+    paths_to_search = args
+    found_any_match = False
+
+    if is_recursive:
+        directory = paths_to_search[0]
+        for dirpath, _, filenames in os.walk(directory):
+            for filename in sorted(filenames):
+                filepath = os.path.join(dirpath, filename)
+                try:
+                    with open(filepath, 'r', errors='ignore') as f:
+                        for line in f:
+                            line_content = line.rstrip('\n')
+                            if match_pattern(line_content, pattern):
+                                print(f"{filepath}:{line_content}")
+                                found_any_match = True
+                except OSError:
+                    pass
+    elif paths_to_search:
+        print_prefix = len(paths_to_search) > 1
+        for path in paths_to_search:
+            if not os.path.exists(path):
+                print(f"grep: {path}: No such file or directory", file=sys.stderr)
+                continue
+            if os.path.isdir(path):
+                print(f"grep: {path}: Is a directory", file=sys.stderr)
+                continue
+            
+            try:
+                with open(path, 'r', errors='ignore') as f:
+                    for line in f:
+                        line_content = line.rstrip('\n')
+                        if match_pattern(line_content, pattern):
+                            if print_prefix:
+                                print(f"{path}:{line_content}")
+                            else:
+                                print(line_content)
+                            found_any_match = True
+            except OSError as e:
+                print(f"grep: {path}: {e.strerror}", file=sys.stderr)
+    else:
+        for line in sys.stdin:
+            line_content = line.rstrip('\n')
+            if match_pattern(line_content, pattern):
+                print(line_content)
+                found_any_match = True
+
+    if found_any_match:
         exit(0)
     else:
         exit(1)
