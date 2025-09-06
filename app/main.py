@@ -21,7 +21,7 @@ def _get_token_len(pattern):
     elif pattern.startswith("["):
         end_index = pattern.find(']')
         return end_index + 1 if end_index != -1 else 1
-    else:  # Literal character
+    else:  # Literal character or '.'
         return 1
 
 
@@ -41,6 +41,8 @@ def _match_one(pattern, text):
         return first_char in DIGITS
     elif token.startswith(r"\w"):
         return first_char in WORD_CHARS
+    elif token == ".":
+        return True
     elif token.startswith("[^"):
         if token_len == 1: return token[0] == first_char
         negated_chars = token[2:-1]
