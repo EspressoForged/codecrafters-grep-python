@@ -161,8 +161,6 @@ def match_pattern(input_line, pattern):
     initial_captures = (None,) * (num_groups + 1)
 
     if pattern.startswith('^'):
-        # **FIXED**: For a start-anchored pattern, any successful match is sufficient.
-        # We just need to check if the result set is non-empty.
         results = match_recursive(pattern[1:], input_line, initial_captures, group_map, 1)
         return bool(results)
     else:
