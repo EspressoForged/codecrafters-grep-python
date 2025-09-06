@@ -1,111 +1,170 @@
 import sys
 
-# Define character sets explicitly to avoid using high-level string methods.
+# Define character sets explicitly
 DIGITS = "0123456789"
 WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
 
-def _get_token_len(pattern):
+def find_matching_paren(s, start_index=0):
+    """Finds the matching parenthesis for the one at start_index."""
+    if s[start_index] != '(':
+        return -1
+    depth = 1
+    for i in range(start_index + 1, len(s)):
+        if s[i] == '(':
+            depth += 1
+        elif s[i] == ')':
+            depth -= 1
+        if depth == 0:
+            return i
+    return -1
+
+
+def split_alternation(pattern):
+    """Splits a pattern by the top-level | alternator."""
+    parts = []
+    depth = 0
+    last_split = 0
+    for i, char in enumerate(pattern):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        elif char == '|' and depth == 0:
+            parts.append(pattern[last_split:i])
+            last_split = i + 1
+    parts.append(pattern[last_split:])
+    return parts
+
+
+def match_recursive(pattern, text):
     """
-    Calculates the length of the first logical token in a pattern string.
-    This does not parse quantifiers, only the matchable unit.
-    e.g., r'\d' is 2, '[abc]' is 5, 'a' is 1.
+    The core matching engine. Tries to match a pattern at the start of the text.
+    Returns a set of all possible remaining text suffixes after a match.
+    An empty set indicates failure.
     """
+    # Base Case 1: Alternation (highest precedence)
+    parts = split_alternation(pattern)
+    if len(parts) > 1:
+        all_suffixes = set()
+        for p in parts:
+            all_suffixes.update(match_recursive(p, text))
+        return all_suffixes
+
+    # Base Case 2: Successful match of the whole pattern
     if not pattern:
-        return 0
-    if pattern.startswith(r"\d") or pattern.startswith(r"\w"):
-        return 2
-    elif pattern.startswith("[^"):
-        end_index = pattern.find(']')
-        return end_index + 1 if end_index != -1 else 1
+        return {text}
+
+    # Base Case 3: End-of-string anchor
+    if pattern == '$':
+        return {text} if not text else set()
+
+    # --- Handle a sequence of (Token + Quantifier) followed by the rest of the pattern ---
+
+    # Step 1: Parse the first logical token (e.g., 'a', '\d', '[abc]', '(cat|dog)')
+    if pattern.startswith('('):
+        end_paren = find_matching_paren(pattern)
+        if end_paren != -1:
+            token_len = end_paren + 1
+            token = pattern[:token_len]
+        else: # Malformed, treat as literal '('
+            token_len = 1
+            token = pattern[0]
+    elif pattern.startswith(r"\d") or pattern.startswith(r"\w"):
+        token_len = 2
+        token = pattern[:2]
     elif pattern.startswith("["):
         end_index = pattern.find(']')
-        return end_index + 1 if end_index != -1 else 1
-    else:  # Literal character or '.'
-        return 1
+        token_len = end_index + 1 if end_index != -1 else 1
+        token = pattern[:token_len]
+    else: # Literals and '.'
+        token_len = 1
+        token = pattern[0]
 
+    # Step 2: Parse an optional quantifier
+    quantifier = None
+    if len(pattern) > token_len and pattern[token_len] in "?+":
+        quantifier = pattern[token_len]
+        rest_of_pattern = pattern[token_len + 1:]
+    else:
+        rest_of_pattern = pattern[token_len:]
 
-def _match_one(pattern, text):
-    """
-    Attempts to match the first token of a pattern against the first character of text.
-    Returns a boolean indicating if a match was found.
-    """
-    if not text:
-        return False
+    # Step 3: Apply matching logic based on quantifier
+    if quantifier == '?':
+        # Path 1 (zero match): Match the rest of the pattern against the current text.
+        suffixes_from_zero_match = match_recursive(rest_of_pattern, text)
+        # Path 2 (one match): Match the token once, then match the rest.
+        suffixes_from_one_match = set()
+        for s in match_token(token, text):
+            suffixes_from_one_match.update(match_recursive(rest_of_pattern, s))
+        return suffixes_from_one_match.union(suffixes_from_zero_match)
 
-    first_char = text[0]
-    token_len = _get_token_len(pattern)
-    token = pattern[:token_len]
-
-    if token.startswith(r"\d"):
-        return first_char in DIGITS
-    elif token.startswith(r"\w"):
-        return first_char in WORD_CHARS
-    elif token == ".":
-        return True
-    elif token.startswith("[^"):
-        if token_len == 1: return token[0] == first_char
-        negated_chars = token[2:-1]
-        return first_char not in negated_chars
-    elif token.startswith("["):
-        if token_len == 1: return token[0] == first_char
-        positive_chars = token[1:-1]
-        return first_char in positive_chars
-    else:  # Literal character
-        return token[0] == first_char
-
-
-def _match_here(pattern, text):
-    """
-    Recursively tries to match the pattern at the very beginning of the text.
-    """
-    if not pattern:
-        return True
-    if pattern == '$':
-        return not text
-
-    p1_len = _get_token_len(pattern)
-    token = pattern[:p1_len]
+    elif quantifier == '+':
+        # Must match the token at least once.
+        suffixes = set()
+        # Find all the ways to match the first occurrence of the token.
+        initial_matches = match_token(token, text)
+        for s in initial_matches:
+            # Now, for each successful first match, we can either:
+            # 1. Stop matching the token and match the rest of the pattern (`p*` part is done).
+            suffixes.update(match_recursive(rest_of_pattern, s))
+            # 2. Greedily match the `p+` pattern again (`p*` part continues).
+            suffixes.update(match_recursive(pattern, s))
+        return suffixes
     
-    is_plus_quantifier = len(pattern) > p1_len and pattern[p1_len] == '+'
-    is_optional_quantifier = len(pattern) > p1_len and pattern[p1_len] == '?'
-
-    if is_optional_quantifier:
-        rest_of_pattern = pattern[p1_len + 1:]
-        if _match_one(token, text) and _match_here(rest_of_pattern, text[1:]):
-            return True
-        else:
-            return _match_here(rest_of_pattern, text)
-    
-    elif is_plus_quantifier:
-        if _match_one(token, text):
-            rest_of_pattern = pattern[p1_len + 1:]
-            return _match_here(pattern, text[1:]) or _match_here(rest_of_pattern, text[1:])
-        else:
-            return False
-            
     else: # No quantifier
-        if _match_one(token, text):
-            return _match_here(pattern[p1_len:], text[1:])
-        else:
-            return False
+        final_suffixes = set()
+        # Match the token once, and for each way it matches, match the rest.
+        for s in match_token(token, text):
+            final_suffixes.update(match_recursive(rest_of_pattern, s))
+        return final_suffixes
+
+
+def match_token(token, text):
+    """
+    Matches a single, non-quantified token at the beginning of the text.
+    Returns a set of possible remaining suffixes (usually 0 or 1).
+    """
+    # Group token: recursively match the inner content.
+    if token.startswith('('):
+        return match_recursive(token[1:-1], text)
+
+    # Simple tokens (consume one character)
+    if not text:
+        return set()
+    
+    char = text[0]
+    suffix = text[1:]
+    
+    if token == r"\d":
+        return {suffix} if char in DIGITS else set()
+    elif token == r"\w":
+        return {suffix} if char in WORD_CHARS else set()
+    elif token == ".":
+        return {suffix}
+    elif token.startswith("[^"):
+        return {suffix} if char not in token[2:-1] else set()
+    elif token.startswith("["):
+        return {suffix} if char in token[1:-1] else set()
+    else: # Literal
+        return {suffix} if char == token else set()
 
 
 def match_pattern(input_line, pattern):
     """
-    The main matching function. It handles the ^ anchor or iterates through the
-    input_line to find a substring that matches the entire pattern.
+    Main entry point. Handles the ^ anchor and iterates through the input string
+    to find a match for the given pattern anywhere.
     """
     if pattern.startswith('^'):
-        return _match_here(pattern[1:], input_line)
+        # Anchored match: check the result set from the beginning of the line.
+        # A match is successful if the set is not empty.
+        # A `$` at the end is handled inside `match_recursive`.
+        return bool(match_recursive(pattern[1:], input_line))
     else:
-        if not pattern:
-            return True
-
+        # Unanchored match: try to match starting from every position.
         for i in range(len(input_line) + 1):
-            if _match_here(pattern, input_line[i:]):
+            if bool(match_recursive(pattern, input_line[i:])):
                 return True
-    
     return False
 
 
@@ -123,7 +182,6 @@ def main():
         exit(0)
     else:
         exit(1)
-
 
 if __name__ == "__main__":
     main()
