@@ -5,7 +5,12 @@ import sys
 
 
 def match_pattern(input_line, pattern):
-    if len(pattern) == 1:
+    if pattern == r"\d":
+        for char in input_line:
+            if char.isdigit():
+                return True
+        return False
+    elif len(pattern) == 1:
         return pattern in input_line
     else:
         raise RuntimeError(f"Unhandled pattern: {pattern}")
@@ -20,9 +25,8 @@ def main():
         exit(1)
 
     # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!", file=sys.stderr)
+    print(f"Logs: Running with pattern '{pattern}' on input '{input_line}'", file=sys.stderr)
 
-    # Uncomment this block to pass the first stage
     if match_pattern(input_line, pattern):
         exit(0)
     else:
