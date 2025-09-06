@@ -1,7 +1,8 @@
 import sys
 
-# import pyparsing - available if you need it!
-# import lark - available if you need it!
+# Define character sets explicitly to avoid using high-level string methods.
+DIGITS = "0123456789"
+WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
 
 def _match_one(pattern, text):
@@ -18,9 +19,9 @@ def _match_one(pattern, text):
     first_char = text[0]
 
     if pattern.startswith(r"\d"):
-        return first_char.isdigit(), 2
+        return first_char in DIGITS, 2
     elif pattern.startswith(r"\w"):
-        return (first_char.isalnum() or first_char == '_'), 2
+        return first_char in WORD_CHARS, 2
     elif pattern.startswith("[^"):
         end_index = pattern.find(']')
         if end_index != -1:
@@ -41,6 +42,11 @@ def _match_here(pattern, text):
     """
     Recursively tries to match the pattern at the very beginning of the text.
     """
+    # If the remaining pattern is '$', succeed only if the text is also empty.
+    if pattern == '$':
+        return not text
+
+    # If the pattern is empty, we have successfully matched everything.
     if not pattern:
         return True
 
@@ -57,13 +63,9 @@ def match_pattern(input_line, pattern):
     The main matching function. It handles the ^ anchor or iterates through the
     input_line to find a substring that matches the entire pattern.
     """
-    # Handle the start-of-string anchor '^'
     if pattern.startswith('^'):
-        # If anchored, try to match only from the very beginning of the line.
-        # Strip the '^' from the pattern before matching.
         return _match_here(pattern[1:], input_line)
     else:
-        # If not anchored, try to find a match starting at any position.
         if not pattern:
             return True
 
