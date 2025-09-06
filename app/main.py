@@ -5,57 +5,90 @@ DIGITS = "0123456789"
 WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
 
+def _get_token_len(pattern):
+    """
+    Calculates the length of the first logical token in a pattern string.
+    This does not parse quantifiers, only the matchable unit.
+    e.g., '\d' is 2, '[abc]' is 5, 'a' is 1.
+    """
+    if not pattern:
+        return 0
+    if pattern.startswith(r"\d") or pattern.startswith(r"\w"):
+        return 2
+    elif pattern.startswith("[^"):
+        end_index = pattern.find(']')
+        # If no closing bracket, treat '[' as a literal character (length 1)
+        return end_index + 1 if end_index != -1 else 1
+    elif pattern.startswith("["):
+        end_index = pattern.find(']')
+        # If no closing bracket, treat '[' as a literal character (length 1)
+        return end_index + 1 if end_index != -1 else 1
+    else:  # Literal character
+        return 1
+
+
 def _match_one(pattern, text):
     """
     Attempts to match the first token of a pattern against the first character of text.
-
-    Returns a tuple: (match_found, length_of_pattern_token).
-    - match_found: Boolean indicating if the first character of text matched.
-    - length_of_pattern_token: How many characters to advance in the pattern string.
+    Returns a boolean indicating if a match was found.
     """
     if not text:
-        return False, 0
+        return False
 
     first_char = text[0]
+    token_len = _get_token_len(pattern)
+    token = pattern[:token_len]
 
-    if pattern.startswith(r"\d"):
-        return first_char in DIGITS, 2
-    elif pattern.startswith(r"\w"):
-        return first_char in WORD_CHARS, 2
-    elif pattern.startswith("[^"):
-        end_index = pattern.find(']')
-        if end_index != -1:
-            negated_chars = pattern[2:end_index]
-            return first_char not in negated_chars, end_index + 1
-        return pattern[0] == first_char, 1
-    elif pattern.startswith("["):
-        end_index = pattern.find(']')
-        if end_index != -1:
-            positive_chars = pattern[1:end_index]
-            return first_char in positive_chars, end_index + 1
-        return pattern[0] == first_char, 1
+    if token.startswith(r"\d"):
+        return first_char in DIGITS
+    elif token.startswith(r"\w"):
+        return first_char in WORD_CHARS
+    elif token.startswith("[^"):
+        if token_len == 1: return token[0] == first_char # Malformed, treat as literal
+        negated_chars = token[2:-1]
+        return first_char not in negated_chars
+    elif token.startswith("["):
+        if token_len == 1: return token[0] == first_char # Malformed, treat as literal
+        positive_chars = token[1:-1]
+        return first_char in positive_chars
     else:  # Literal character
-        return pattern[0] == first_char, 1
+        return token[0] == first_char
 
 
 def _match_here(pattern, text):
     """
     Recursively tries to match the pattern at the very beginning of the text.
     """
-    # If the remaining pattern is '$', succeed only if the text is also empty.
+    # Base cases for recursion
+    if not pattern:
+        return True
     if pattern == '$':
         return not text
 
-    # If the pattern is empty, we have successfully matched everything.
-    if not pattern:
-        return True
+    # Determine the first matchable token and check for a '+' quantifier
+    p1_len = _get_token_len(pattern)
+    is_plus_quantifier = len(pattern) > p1_len and pattern[p1_len] == '+'
 
-    match_found, token_len = _match_one(pattern, text)
-
-    if match_found:
-        return _match_here(pattern[token_len:], text[1:])
-
-    return False
+    if is_plus_quantifier:
+        # Logic for 'one or more' quantifier (+)
+        # A pattern "p1+rest" matches `text` if:
+        # 1. p1 matches the start of `text`.
+        # 2. AND then (`p1+rest` matches the rest of `text` OR `rest` matches the rest of `text`).
+        
+        if _match_one(pattern, text):
+            rest_of_pattern = pattern[p1_len + 1:]
+            # This 'or' implements the greedy backtracking. It first tries to match `+`
+            # again, and only if that path fails does it try to match the `rest`.
+            return _match_here(pattern, text[1:]) or _match_here(rest_of_pattern, text[1:])
+        else:
+            # If p1 doesn't match even once, the `+` pattern fails.
+            return False
+    else:
+        # Standard logic for a single token match (no quantifier)
+        if _match_one(pattern, text):
+            return _match_here(pattern[p1_len:], text[1:])
+        else:
+            return False
 
 
 def match_pattern(input_line, pattern):
